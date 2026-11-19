@@ -35,7 +35,7 @@ int shell_cd(char **args)
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"cd\"\n");
   } else {
-    if (chdir(args[1]) != 0) {
+    if (!SetCurrentDirectoryA(args[1])) {
       perror("shell");
     }
   }
@@ -153,8 +153,8 @@ int shell_launch(char **args)
   // Ensure the read handle to the pipe is not inherited.
   if( !SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0)) {
     fprintf(stderr, "shell: SetHandleInformation failed (%lu)\n", GetLastError());
-    close(hReadPipe);
-    close(hWritePipe);
+    CloseHandle(hReadPipe);
+    CloseHandle(hWritePipe);
     return 0;
   }
 
