@@ -149,6 +149,9 @@ char *shell_read_line(void)
   return line_buf;
 }
 
+/* Auxiliary functions - Begin */
+/*----------------------------------------------------------------------------------------------*/
+
 static void *xrealloc(void *ptr, size_t new_size) {
     void *new_ptr = realloc(ptr, new_size);
     if (!new_ptr) {
@@ -188,6 +191,16 @@ static void push_token(char ***tokens, size_t *num_tokens, size_t *cap_tokens, c
     (*tokens)[*num_tokens] = NULL; 
 }
 
+/*----------------------------------------------------------------------------------------------*/
+/* Auxiliary functions - End */
+
+/*
+ * @brief Split a line into tokens (arguments).
+ * @param line The input line to split.
+ * @return An array of strings (tokens), terminated by a NULL pointer.
+ * Note: updated to handle quoted strings and escaped characters. Quoted strings are treated as single tokens, 
+ * and escaped characters are included in the token without the backslash.
+ */
 char **shell_split_line(char *line)
 {
   int token_array_size = SHELL_TOK_BUFSIZE, token_array_pos = 0;
