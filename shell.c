@@ -2,7 +2,6 @@
 
 #define SHELL_TOK_BUFSIZE 64
 #define SHELL_TOK_DELIM " \t\r\n\a"
-#define MAX_PATH 1024
 
 // #include "shell.h"
 #include <stdlib.h>
@@ -55,6 +54,8 @@ int shell_num_builtins() {
   return sizeof(builtin_str) / sizeof(char *);
 }
 
+/*Shell commands - Start*/
+/*----------------------------------------------------------------------------------------------*/
 int shell_cd(char **args)
 {
   if (args[1] == NULL) {
@@ -125,6 +126,9 @@ int shell_ls(char **args)
   return 1;
 }
 
+/*Shell commands - End*/
+/*----------------------------------------------------------------------------------------------*/
+
 /*
  * May need to be modified for error handling instead of just exiting the program. 
  */
@@ -144,7 +148,6 @@ char *shell_read_line(void)
   }
   return line_buf;
 }
-
 
 /*
  Very limited parser
@@ -182,6 +185,13 @@ char **shell_split_line(char *line)
   return tokens;
 }
 
+/*
+ * @brief Launch a program and wait for it to terminate.
+ * @param args The command line arguments (including the program name).
+ * @return 1 if the shell should continue running, 0 if it should exit.
+ * Note: As Windows does not have a direct equivalent to fork/exec, we use CreateProcessW to launch a new process.
+ * The function also sets up pipes to capture the output of the child process.
+ */
 int shell_launch(char **args)
 {
 
