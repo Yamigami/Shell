@@ -2,6 +2,7 @@
 
 #define SHELL_TOK_BUFSIZE 64
 #define SHELL_TOK_DELIM " \t\r\n\a"
+#define MAX_PATH 1024
 
 // #include "shell.h"
 #include <stdlib.h>
@@ -88,8 +89,15 @@ int shell_exit(char **args)
 
 int shell_ls(char **args)
 {
+  char searchPath[MAX_PATH];
+  if (args[1] != NULL) {
+    snprintf(searchPath, sizeof(searchPath), "%s\\*", args[1]);
+  } else {
+    snprintf(searchPath, sizeof(searchPath), "*");
+  }
+
   WIN32_FIND_DATAA findFileData;
-  HANDLE hFind = FindFirstFileA("*", &findFileData);
+  HANDLE hFind = FindFirstFileA(searchPath, &findFileData);
 
   if (hFind == INVALID_HANDLE_VALUE) {
     fprintf(stderr, "shell: FindFirstFile failed (%lu)\n", GetLastError());
@@ -226,7 +234,8 @@ int shell_launch(char **args)
   ZeroMemory(&pi, sizeof(PROCESS_INFORMATION));
 
   // CreateProcessW modifies the command line string, so it must be a mutable buffer (WCHAR[])
-  WCHAR cmdLine[1024];
+  WCHAR cmdLine[4096];
+  cmdLine[0] = L'\0'; // Initialize to empty string
 
   // Spawn the child process
   BOOL success = CreateProcessW(
