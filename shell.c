@@ -9,21 +9,45 @@
 #include <string.h>
 #include <windows.h>
 
+static HANDLE hConsole;
+static WORD defaultAttributes;
+
+void initConsole() 
+{
+    hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_SCREEN_BUFFER_INFO consoleInfo;
+    GetConsoleScreenBufferInfo(hConsole, &consoleInfo);
+    defaultAttributes = consoleInfo.wAttributes;
+}
+
+void setConsoleColor(WORD color) 
+{
+    SetConsoleTextAttribute(hConsole, color);
+}
+
+void resetConsoleColor() 
+{
+    SetConsoleTextAttribute(hConsole, defaultAttributes);
+}
+
 
 int shell_cd(char **args);
 int shell_help(char **args);
 int shell_exit(char **args);
+int shell_ls(char **args);
 
 char *builtin_str[] = {
   "cd",
   "help",
-  "exit"
+  "exit",
+  "ls"
 };
 
 int (*builtin_func[]) (char **) = {
   &shell_cd,
   &shell_help,
-  &shell_exit
+  &shell_exit,
+  &shell_ls
 };
 
 int shell_num_builtins() {
@@ -60,6 +84,37 @@ int shell_help(char **args)
 int shell_exit(char **args)
 {
   return 0;
+}
+
+int shell_ls(char **args)
+{
+  WIN32_FIND_DATAA findFileData;
+  HANDLE hFind = FindFirstFileA("*", &findFileData);
+
+  if (hFind == INVALID_HANDLE_VALUE) {
+    fprintf(stderr, "shell: FindFirstFile failed (%lu)\n", GetLastError());
+    return 1;
+  }
+
+  do {
+    if (strcmp(findFileData.cFileName, ".") == 0 ||
+        strcmp(findFileData.cFileName, "..") == 0) {
+          continue;
+        }
+    if (findFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+      setConsoleColor(FOREGROUND_BLUE | FOREGROUND_INTENSITY);
+      printf("%s/\n", findFileData.cFileName);
+    } else {
+      setConsoleColor(FOREGROUND_GREEN | FOREGROUND_INTENSITY);
+      printf("%s\n", findFileData.cFileName);
+    }
+  } while (FindNextFileA(hFind, &findFileData) != 0);
+
+  resetConsoleColor();
+
+  FindClose(hFind);
+
+  return 1;
 }
 
 /*
@@ -147,7 +202,7 @@ int shell_launch(char **args)
   // Create a pipe for the child process's STDOUT.
   if( !CreatePipe(&hReadPipe, &hWritePipe, &saAttr, 0)) {
     fprintf(stderr, "shell: CreatePipe failed (%lu)\n", GetLastError());
-    return 0;
+    return 1;
   }
 
   // Ensure the read handle to the pipe is not inherited.
@@ -155,7 +210,7 @@ int shell_launch(char **args)
     fprintf(stderr, "shell: SetHandleInformation failed (%lu)\n", GetLastError());
     CloseHandle(hReadPipe);
     CloseHandle(hWritePipe);
-    return 0;
+    return 1;
   }
 
   STARTUPINFOW si;
@@ -171,9 +226,7 @@ int shell_launch(char **args)
   ZeroMemory(&pi, sizeof(PROCESS_INFORMATION));
 
   // CreateProcessW modifies the command line string, so it must be a mutable buffer (WCHAR[])
-  WCHAR cmdLine[] = L"ipconfig";
-
-  wprintf(L"Spawning child process: %s\n", cmdLine);
+  WCHAR cmdLine[1024];
 
   // Spawn the child process
   BOOL success = CreateProcessW(
@@ -193,7 +246,7 @@ int shell_launch(char **args)
     fprintf(stderr, "CreateProcessW failed (%lu)\n", GetLastError());
     CloseHandle(hReadPipe);
     CloseHandle(hWritePipe);
-    return 0;
+    return 1;
   }
 
   CloseHandle(hWritePipe); // Close the write end of the pipe in the parent process
@@ -216,6 +269,7 @@ int shell_launch(char **args)
 
   CloseHandle(pi.hProcess);
   CloseHandle(pi.hThread);
+  CloseHandle(hReadPipe);
 
   return 1;
 }
@@ -246,7 +300,9 @@ void shell_loop(void)
   int status;
 
   do{
-    printf("> ");
+    char cwd[1024];
+    GetCurrentDirectoryA(1024, cwd);
+    printf("%s> ", cwd);
     line = shell_read_line();
     args = shell_split_line(line);
     status = shell_execute(args);
@@ -259,7 +315,7 @@ void shell_loop(void)
 int main(int argc, char **argv)
 {
   // Load config files, if any.
-
+  initConsole();
   // Run command loop.
   shell_loop();
 
