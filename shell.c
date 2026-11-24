@@ -38,6 +38,7 @@ int shell_ls(char **args);
 int shell_mkdir(char **args);
 int shell_rmdir(char **args);
 int shell_clear(char **args);
+int shell_touch(char **args);
 
 const char *builtin_str[] = {
   "cd",
@@ -45,7 +46,9 @@ const char *builtin_str[] = {
   "exit",
   "ls",
   "mkdir",
-  "rmdir"
+  "rmdir",
+  "clear",
+  "touch"
 };
 
 int (*builtin_func[]) (char **) = {
@@ -55,7 +58,8 @@ int (*builtin_func[]) (char **) = {
   &shell_ls,
   &shell_mkdir,
   &shell_rmdir,
-  &shell_clear
+  &shell_clear,
+  &shell_touch
 };
 
 int shell_num_builtins() {
@@ -162,6 +166,21 @@ int shell_clear(char **args)
 {
   printf("\033[2J\033[H"); // ANSI escape codes to clear screen and move cursor to home position
   fflush(stdout);
+  return 1;
+}
+
+int shell_touch(char **args)
+{
+  if (args[1] == NULL) {
+    fprintf(stderr, "shell: expected argument to \"touch\"\n");
+  } else {
+    HANDLE hFile = CreateFileA(args[1], GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) {
+      fprintf(stderr, "shell: CreateFile failed (%lu)\n", GetLastError());
+    } else {
+      CloseHandle(hFile);
+    }
+  }
   return 1;
 }
 
