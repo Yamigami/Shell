@@ -1,2 +1,2 @@
 shell.exe: shell.c
-	g++ shell.c -o shell.exe
+	gcc shell.c -o shell.exe -Wall

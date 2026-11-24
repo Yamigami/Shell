@@ -35,23 +35,31 @@ int shell_cd(char **args);
 int shell_help(char **args);
 int shell_exit(char **args);
 int shell_ls(char **args);
+int shell_mkdir(char **args);
+int shell_rmdir(char **args);
+int shell_clear(char **args);
 
-char *builtin_str[] = {
+const char *builtin_str[] = {
   "cd",
   "help",
   "exit",
-  "ls"
+  "ls",
+  "mkdir",
+  "rmdir"
 };
 
 int (*builtin_func[]) (char **) = {
   &shell_cd,
   &shell_help,
   &shell_exit,
-  &shell_ls
+  &shell_ls,
+  &shell_mkdir,
+  &shell_rmdir,
+  &shell_clear
 };
 
 int shell_num_builtins() {
-  return sizeof(builtin_str) / sizeof(char *);
+  return sizeof(builtin_str) / sizeof(const char *);
 }
 
 /*Shell commands - Start*/
@@ -126,6 +134,37 @@ int shell_ls(char **args)
   return 1;
 }
 
+int shell_mkdir(char **args)
+{
+  if (args[1] == NULL) {
+    fprintf(stderr, "shell: expected argument to \"mkdir\"\n");
+  } else {
+    if (!CreateDirectoryA(args[1], NULL)) {
+      fprintf(stderr, "shell: CreateDirectory failed (%lu)\n", GetLastError());
+    }
+  }
+  return 1;
+}
+
+int shell_rmdir(char **args)
+{
+  if (args[1] == NULL) {
+    fprintf(stderr, "shell: expected argument to \"rmdir\"\n");
+  } else {
+    if (!RemoveDirectoryA(args[1])) {
+      fprintf(stderr, "shell: RemoveDirectory failed (%lu)\n", GetLastError());
+    }
+  }
+  return 1;
+}
+
+int shell_clear(char **args)
+{
+  printf("\033[2J\033[H"); // ANSI escape codes to clear screen and move cursor to home position
+  fflush(stdout);
+  return 1;
+}
+
 /*Shell commands - End*/
 /*----------------------------------------------------------------------------------------------*/
 
@@ -153,42 +192,42 @@ char *shell_read_line(void)
 /*----------------------------------------------------------------------------------------------*/
 
 static void *xrealloc(void *ptr, size_t new_size) {
-    void *new_ptr = realloc(ptr, new_size);
-    if (!new_ptr) {
-        fprintf(stderr, "shell: allocation error\n");
-        free(ptr);  // Free the old pointer to avoid memory leak
-        exit(EXIT_FAILURE);
-    }
-    return new_ptr;
+  void *new_ptr = realloc(ptr, new_size);
+  if (!new_ptr) {
+    fprintf(stderr, "shell: allocation error\n");
+    free(ptr);  // Free the old pointer to avoid memory leak
+    exit(EXIT_FAILURE);
+  }
+  return new_ptr;
 }
 
 static void append_char(char **str, size_t *len, size_t cap, char ch) {
-    if (*len + 1 >= cap) { // +1 for the null terminator
-        cap *= 2;
-        *str = xrealloc(*str, cap);
-    }
-    (*str)[(*len)++] = ch;
-    (*str)[*len] = '\0';  // Null-terminate the string
+  if (*len + 1 >= cap) { // +1 for the null terminator
+    cap *= 2;
+    *str = xrealloc(*str, cap);
+  }
+  (*str)[(*len)++] = ch;
+  (*str)[*len] = '\0';  // Null-terminate the string
 }
 
 static char *duplicate_string(const char *src) {
-    size_t len = strlen(src);
-    char *dest = malloc(len + 1);
-    if (!dest) {
-        fprintf(stderr, "shell: allocation error\n");
-        exit(EXIT_FAILURE);
-    }
-    strcpy(dest, src);
-    return dest;
+  size_t len = strlen(src);
+  char *dest = malloc(len + 1);
+  if (!dest) {
+    fprintf(stderr, "shell: allocation error\n");
+    exit(EXIT_FAILURE);
+  }
+  strcpy(dest, src);
+  return dest;
 }
 
 static void push_token(char ***tokens, size_t *num_tokens, size_t *cap_tokens, char *token) {
-    if (*num_tokens + 1 >= *cap_tokens) { 
-        *cap_tokens *= 2;
-        *tokens = xrealloc(*tokens, (*cap_tokens) * sizeof(char*));
-    }
-    (*tokens)[(*num_tokens)++] = token;
-    (*tokens)[*num_tokens] = NULL; 
+  if (*num_tokens + 1 >= *cap_tokens) { 
+    *cap_tokens *= 2;
+    *tokens = xrealloc(*tokens, (*cap_tokens) * sizeof(char*));
+  }
+  (*tokens)[(*num_tokens)++] = token;
+  (*tokens)[*num_tokens] = NULL; 
 }
 
 /*----------------------------------------------------------------------------------------------*/
@@ -203,7 +242,7 @@ static void push_token(char ***tokens, size_t *num_tokens, size_t *cap_tokens, c
  */
 char **shell_split_line(char *line)
 {
-  int token_array_size = SHELL_TOK_BUFSIZE, token_array_pos = 0;
+  size_t token_array_size = SHELL_TOK_BUFSIZE, token_array_pos = 0;
   char **tokens = malloc(token_array_size * sizeof(char*));
   if (!tokens) {
     fprintf(stderr, "shell: allocation error\n");
@@ -211,7 +250,7 @@ char **shell_split_line(char *line)
   }
   tokens[0] = NULL; // Initialize the first token to NULL
 
-  int temp_buffer_size = SHELL_ARG_BUFSIZE, temp_buffer_pos = 0;
+  size_t temp_buffer_size = SHELL_ARG_BUFSIZE, temp_buffer_pos = 0;
   char *temp_buffer = malloc(temp_buffer_size * sizeof(char));
   if (!temp_buffer) {
     fprintf(stderr, "shell: allocation error\n");
