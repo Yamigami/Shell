@@ -5,7 +5,7 @@
 #include <string.h>
 #include <windows.h>
 
-// Function prototypes for built-in commands
+// Shell Commands for Managing Files & Directories
 static int shell_cd(char **args);
 static int shell_help(char **args);
 static int shell_exit(char **args);
@@ -14,6 +14,13 @@ static int shell_mkdir(char **args);
 static int shell_rmdir(char **args);
 static int shell_clear(char **args);
 static int shell_touch(char **args);
+static int shell_cp(char **args);
+static int shell_mv(char **args);
+static int shell_rm(char **args);
+
+// Text Processing Commands
+static int shell_cat(char **args);
+static int shell_grep(char **args);
 
 const char *builtin_str[] = {
   "cd",
@@ -23,7 +30,12 @@ const char *builtin_str[] = {
   "mkdir",
   "rmdir",
   "clear",
-  "touch"
+  "touch",
+  "cp",
+  "mv",
+  "rm",
+  "cat",
+  "grep"
 };
 
 int (*builtin_func[]) (char **) = {
@@ -34,7 +46,12 @@ int (*builtin_func[]) (char **) = {
   &shell_mkdir,
   &shell_rmdir,
   &shell_clear,
-  &shell_touch
+  &shell_touch,
+  &shell_cp,
+  &shell_mv,
+  &shell_rm,
+  &shell_cat,
+  &shell_grep
 };
 
 int shell_num_builtins() {
@@ -128,6 +145,7 @@ int shell_mkdir(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"mkdir\"\n");
+    return 1;
   } else {
     if (!CreateDirectoryA(args[1], NULL)) {
       fprintf(stderr, "shell: CreateDirectory failed (%lu)\n", GetLastError());
@@ -140,6 +158,7 @@ int shell_rmdir(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"rmdir\"\n");
+    return 1;
   } else {
     if (!RemoveDirectoryA(args[1])) {
       fprintf(stderr, "shell: RemoveDirectory failed (%lu)\n", GetLastError());
@@ -160,6 +179,7 @@ int shell_touch(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"touch\"\n");
+    return 1;
   } else {
     HANDLE hFile = CreateFileA(args[1], GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (hFile == INVALID_HANDLE_VALUE) {
@@ -171,5 +191,114 @@ int shell_touch(char **args)
   return 1;
 }
 
+int shell_cp(char **args)
+{
+  if (args[1] == NULL || args[2] == NULL) {
+    fprintf(stderr, "shell: expected arguments to \"cp\"\n");
+    return 1;
+  } else {
+    if (!CopyFileA(args[1], args[2], FALSE)) {
+      fprintf(stderr, "shell: CopyFile failed (%lu)\n", GetLastError());
+    }
+  }
+  return 1;
+}
+
+int shell_mv(char **args)
+{
+  if (args[1] == NULL || args[2] == NULL) {
+    fprintf(stderr, "shell: expected arguments to \"mv\"\n");
+    return 1;
+  } 
+  
+  char dest[MAX_PATH];
+  DWORD attributes = GetFileAttributesA(args[2]);
+  if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    const char *filename = strrchr(args[1], '\\');
+    const char *fwdslash = strrchr(args[1], '/');
+    if (filename == NULL || (fwdslash != NULL && fwdslash > filename)) {
+      filename = fwdslash;
+    }
+    filename = (filename != NULL) ? filename + 1 : args[1];
+    snprintf(dest, sizeof(dest), "%s\\%s", args[2], filename);
+  }
+  else{
+    snprintf(dest, sizeof(dest), "%s", args[2]);
+  }
+
+  if (!MoveFileA(args[1], dest)) {
+    fprintf(stderr, "shell: MoveFile failed (%lu)\n", GetLastError());
+  }
+  
+  return 1;
+}
+
+int shell_rm(char **args)
+{
+  if (args[1] == NULL) {
+    fprintf(stderr, "shell: expected argument to \"rm\"\n");
+    return 1;
+  } else {
+    if (!DeleteFileA(args[1])) {
+      fprintf(stderr, "shell: DeleteFile failed (%lu)\n", GetLastError());
+    }
+  }
+  return 1;
+}
+
+int shell_cat(char **args)
+{
+  if (args[1] == NULL) {
+    fprintf(stderr, "shell: expected argument to \"cat\"\n");
+    return 1;
+  } else {
+    FILE *file = fopen(args[1], "r");
+    if (file == NULL) {
+      fprintf(stderr, "shell: fopen failed (%s)\n", args[1]);
+      return 1;
+    }
+
+    char buffer[1024];
+    size_t bytesRead;
+    while ((bytesRead = fread(buffer, 1, sizeof(buffer), file)) > 0) {
+      fwrite(buffer, 1, bytesRead, stdout);
+    }
+
+    fclose(file);
+    printf("\n");
+  }
+  return 1;
+}
+
+int shell_grep(char **args)
+{
+  if (args[1] == NULL || args[2] == NULL) {
+    fprintf(stderr, "shell: expected 2 arguments to \"grep\"\n");
+    return 1;
+  } else {
+    FILE *file = fopen(args[2], "r");
+    if (file == NULL) {
+      fprintf(stderr, "shell: fopen failed (%s)\n", args[2]);
+      return 1;
+    }
+
+    char buffer[1024];
+    int line_number = 1;
+    
+    while (fgets(buffer, sizeof(buffer), file) != NULL) {
+      if (strstr(buffer, args[1]) != NULL) {
+        setConsoleColor(FOREGROUND_GREEN | FOREGROUND_INTENSITY);
+        printf("%d: ", line_number);
+        resetConsoleColor();
+        printWordHighlightedinRed(buffer, args[1]);
+      }
+      line_number++;
+    }
+
+    fclose(file);
+  }
+  printf("\n");
+  return 1;
+}
 /*Shell commands - End*/
 /*----------------------------------------------------------------------------------------------*/
