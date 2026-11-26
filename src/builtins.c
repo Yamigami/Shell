@@ -21,6 +21,7 @@ static int shell_rm(char **args);
 // Text Processing Commands
 static int shell_cat(char **args);
 static int shell_grep(char **args);
+static int shell_sort(char **args);
 
 const char *builtin_str[] = {
   "cd",
@@ -35,7 +36,8 @@ const char *builtin_str[] = {
   "mv",
   "rm",
   "cat",
-  "grep"
+  "grep",
+  "sort"
 };
 
 int (*builtin_func[]) (char **) = {
@@ -51,7 +53,8 @@ int (*builtin_func[]) (char **) = {
   &shell_mv,
   &shell_rm,
   &shell_cat,
-  &shell_grep
+  &shell_grep,
+  &shell_sort
 };
 
 int shell_num_builtins() {
@@ -298,6 +301,84 @@ int shell_grep(char **args)
     fclose(file);
   }
   printf("\n");
+  return 1;
+}
+
+static int cmp_str (const void *a, const void *b) {
+  const char *str_a = *(const char **)a;
+  const char *str_b = *(const char **)b;
+  return _stricmp(str_a, str_b);
+}
+
+static void free_lines(char **lines, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    free(lines[i]);
+  }
+  free(lines);
+}
+
+int shell_sort(char **args)
+{
+  if (args[1] == NULL) {
+    fprintf(stderr, "shell: expected argument to \"sort\"\n");
+    return 1;
+  } else {
+    FILE *file = fopen(args[1], "r");
+    if (file == NULL) {
+      fprintf(stderr, "shell: fopen failed (%s)\n", args[1]);
+      return 1;
+    }
+
+    char **lines = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+
+    char *line = NULL;
+    size_t len = 0;
+    ssize_t nread;
+
+    while ((nread = getline(&line, &len, file)) != -1) {
+      if (count >= capacity) {
+        size_t new_capacity = (capacity == 0) ? 10 : capacity * 2;
+        char **tmp = realloc(lines, new_capacity * sizeof(char*));
+        if (tmp == NULL) {
+          fprintf(stderr, "shell: memory allocation failed\n");
+          free(line);
+          free_lines(lines, count);
+          fclose(file);
+          return 1;
+        }
+        lines = tmp;
+        capacity = new_capacity;
+      }
+
+      if (nread > 0 && line[nread-1] == '\n'){
+        line[nread-1] = '\0';
+      }
+
+      lines[count] = strdup(line);
+      if (lines[count] == NULL){
+        fprintf(stderr, "shell: strdup failed\n");
+        free(line);
+        free_lines(lines, count);
+        fclose(file);
+        return 1;
+      } 
+      count++;
+    }
+
+    free(line);
+    fclose(file);
+
+    qsort(lines, count, sizeof(char*), cmp_str);
+
+    for (size_t i = 0; i < count; i++) {
+      printf("%s\n", lines[i]);
+    }
+    free_lines(lines, count);
+
+    printf("\n");
+  }
   return 1;
 }
 /*Shell commands - End*/
