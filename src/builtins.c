@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <stdbool.h>
+#include <ctype.h>
+#include <stddef.h>
 
 // Shell Commands for Managing Files & Directories
 static int shell_cd(char **args);
@@ -22,6 +25,9 @@ static int shell_rm(char **args);
 static int shell_cat(char **args);
 static int shell_grep(char **args);
 static int shell_sort(char **args);
+static int shell_head(char **args);
+static int shell_tail(char **args);
+static int shell_wc(char **args);
 
 const char *builtin_str[] = {
   "cd",
@@ -37,7 +43,10 @@ const char *builtin_str[] = {
   "rm",
   "cat",
   "grep",
-  "sort"
+  "sort",
+  "head",
+  "tail",
+  "wc"
 };
 
 int (*builtin_func[]) (char **) = {
@@ -54,7 +63,10 @@ int (*builtin_func[]) (char **) = {
   &shell_rm,
   &shell_cat,
   &shell_grep,
-  &shell_sort
+  &shell_sort,
+  &shell_head,
+  &shell_tail,
+  &shell_wc
 };
 
 int shell_num_builtins() {
@@ -295,7 +307,10 @@ int shell_grep(char **args)
         resetConsoleColor();
         printWordHighlightedinRed(buffer, args[1]);
       }
-      line_number++;
+      // Only increment if the chunk ended with a newline
+      if (strchr(buffer, '\n') != NULL) {
+        line_number++;
+      }
     }
 
     fclose(file);
@@ -381,5 +396,172 @@ int shell_sort(char **args)
   }
   return 1;
 }
+
+int shell_head (char **args)
+{
+  if (args[1] == NULL){
+    fprintf(stderr, "shell: expected argument to head \"head\"\n");
+    return 1;
+  }
+  
+  FILE *file = fopen(args[1], "rb");
+  if (file == NULL){
+    fprintf(stderr, "shell: fopen failed (%s)\n", args[1]);
+    return 1;
+  }
+  
+  char buffer[1024];
+  size_t bytesRead;
+  
+  int lines = 0;
+  int nlines_display = 10; //may be used for additional parameters
+
+  while (lines < nlines_display && (bytesRead = fread(buffer, 1, sizeof(buffer), file)) > 0) {
+    size_t bytestoWrite = bytesRead;
+
+    for (size_t i = 0; i < bytesRead; i++){
+      if (buffer[i] == '\n'){
+        lines ++;
+        if (lines == nlines_display){
+          bytestoWrite = i+1;
+          break;
+        }
+      }
+    }
+    
+    fwrite(buffer, 1, bytestoWrite, stdout);
+  }
+
+  fclose(file);
+  printf("\n");
+
+  return 1;
+}
+
+int shell_tail (char **args)
+{
+  if (args[1] == NULL){
+    fprintf(stderr, "shell: expected argument to \"tail\"\n");
+    return 1;
+  }
+
+  FILE *file = fopen(args[1], "rb");
+  if (file == NULL){
+    fprintf(stderr, "shell: fopen failed (%s)\n", args[1]);
+    return 1;
+  }
+
+  // get file size
+  if (fseek(file, 0L, SEEK_END) != 0){
+    fprintf(stderr, "shell: fseek failed (%s)\n", args[1]);
+    fclose(file);
+    return 1;
+  }
+  long fileSize = ftell(file);
+  long pos = fileSize;
+  bool firstChunk = true;
+
+  char buffer[1024];
+  int lines = 0;
+  int nlines_display = 10;
+
+  while(pos > 0 && lines < nlines_display){
+    long readSize = (pos >= (long)sizeof(buffer)) ? (long)sizeof(buffer) : pos;
+    pos -= readSize;
+
+    fseek(file, pos, SEEK_SET);
+    size_t bytesRead = fread(buffer, 1, readSize, file);
+
+    long startIndex = (long)bytesRead - 1;
+
+    // if text does not end with \n -> just adding 1 to nlines_display fails
+    if (firstChunk && bytesRead > 0 && buffer[startIndex] == '\n'){
+      startIndex--;
+    }
+
+    firstChunk = false;
+
+    for (long i = (long)bytesRead; i >= 0; i--){
+      if (buffer[i] == '\n'){
+        lines++;
+        if (lines == nlines_display){
+          pos = pos + i + 1;
+          break;
+        }
+      }
+    }
+  }
+
+  fseek(file, pos, SEEK_SET);
+  size_t bytesRead;
+
+  while((bytesRead = fread(buffer, 1, sizeof(buffer), file)) > 0){
+    fwrite(buffer, 1, bytesRead, stdout);
+  }
+
+  fclose(file);
+  printf("\n");
+
+  return 1;
+}
+
+/* Note: Works differently from wc 
+ * as defined by POSIX, a line needs '\n'
+*/
+int shell_wc (char **args)
+{
+  if (args[1] == NULL){
+    fprintf(stderr, "shell: expected argument to \"wc\"\n");
+    return 1;
+  }
+
+  FILE *file = fopen(args[1], "rb");
+  if (file == NULL){
+    fprintf(stderr, "shell: fopen failed (%s)\n", args[1]);
+    return 1;
+  }
+
+  size_t nlines = 0, nwords = 0, nbytes = 0;
+  size_t nread;
+  unsigned char last_char = '\n';
+
+  unsigned char buffer[1024];
+  bool in_word = false;
+  
+  while((nread = fread(buffer, 1, sizeof(buffer), file)) > 0){
+    nbytes += nread;
+
+    for (size_t i = 0; i < nread; i++){
+      if (buffer[i] == '\n'){
+        nlines++;
+      }
+      last_char = buffer[i];
+
+      if (isspace(buffer[i])){
+        in_word = false;
+      } else if (!in_word){
+        in_word = true;
+        nwords++;
+      }
+    }
+  }
+  if (last_char != '\n'){
+    nlines++;
+  }
+
+  if (ferror(file)){
+    fprintf(stderr, "shell: fread failed (%s)\n", args[1]);
+    fclose(file);
+    return 1;
+  }
+
+  fclose(file);
+  // does not work on my windows environment
+  // printf("%zu %zu %zu %s\n", nlines, nwords, nbytes, args[1]);
+  printf("%lu %lu %lu %s\n", (unsigned long)nlines, (unsigned long)nwords, (unsigned long)nbytes, args[1]);
+
+  return 1;
+}
+
 /*Shell commands - End*/
 /*----------------------------------------------------------------------------------------------*/
