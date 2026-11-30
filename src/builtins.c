@@ -7,6 +7,10 @@
 #include <stdbool.h>
 #include <ctype.h>
 #include <stddef.h>
+#include <psapi.h>
+#include <tlhelp32.h>
+#include <conio.h>
+
 
 // Shell Commands for Managing Files & Directories
 static int shell_cd(char **args);
@@ -29,6 +33,9 @@ static int shell_head(char **args);
 static int shell_tail(char **args);
 static int shell_wc(char **args);
 
+// System Monitoring and Process Management Commands
+static int shell_top(char **args);
+
 const char *builtin_str[] = {
   "cd",
   "help",
@@ -46,7 +53,8 @@ const char *builtin_str[] = {
   "sort",
   "head",
   "tail",
-  "wc"
+  "wc",
+  "top"
 };
 
 int (*builtin_func[]) (char **) = {
@@ -66,7 +74,8 @@ int (*builtin_func[]) (char **) = {
   &shell_sort,
   &shell_head,
   &shell_tail,
-  &shell_wc
+  &shell_wc,
+  &shell_top
 };
 
 int shell_num_builtins() {
@@ -560,6 +569,180 @@ int shell_wc (char **args)
   // printf("%zu %zu %zu %s\n", nlines, nwords, nbytes, args[1]);
   printf("%lu %lu %lu %s\n", (unsigned long)nlines, (unsigned long)nwords, (unsigned long)nbytes, args[1]);
 
+  return 1;
+}
+
+typedef struct {
+  DWORD pid;
+  char name[MAX_PATH];
+  SIZE_T memKB;
+  int accessible;
+} ProcInfo;
+
+static int cmp_mem_desc(const void *a, const void *b)
+{
+  const ProcInfo *pa = (const ProcInfo*)a;
+  const ProcInfo *pb = (const ProcInfo*)b;
+
+  if(pa->accessible != pb->accessible){
+    return (pb->accessible - pa->accessible);
+  }
+  if(pb->memKB > pa->memKB){
+    return 1;
+  }
+  if(pb->memKB < pa->memKB){
+    return -1;
+  }
+  return 0;
+}
+
+static int getTerminalRows(void)
+{
+  CONSOLE_SCREEN_BUFFER_INFO csbi;
+  if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi)) {
+    return csbi.srWindow.Bottom - csbi.srWindow.Top + 1;
+  }
+  return 25;
+}
+
+static void print_processes(int *scroll_offset)
+{
+  ProcInfo procList[1024];
+  int total = 0;
+
+  HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (hSnap == INVALID_HANDLE_VALUE){
+    return;
+  }
+
+  PROCESSENTRY32 pe;
+  pe.dwSize = sizeof(PROCESSENTRY32);
+
+  if (Process32First(hSnap, &pe)){
+    do{
+      if (total >= 1024){
+        break;
+      }
+      procList[total].pid = pe.th32ProcessID;
+      strncpy(procList[total].name, pe.szExeFile, MAX_PATH-1);
+      procList[total].name[MAX_PATH-1] = '\0';
+      procList[total].memKB = 0;
+      procList[total].accessible = 0;
+
+      HANDLE hProc  = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+      if (hProc){
+        PROCESS_MEMORY_COUNTERS pmc = {0};
+        pmc.cb = sizeof(pmc);
+        if (GetProcessMemoryInfo(hProc, &pmc, sizeof(pmc))){
+          procList[total].memKB = pmc.WorkingSetSize / 1024;
+          procList[total].accessible = 1;
+        }
+        CloseHandle(hProc);
+      } 
+      total++;
+    } while (Process32Next(hSnap, &pe));
+  }
+  CloseHandle(hSnap);
+
+  qsort(procList, total, sizeof(ProcInfo),cmp_mem_desc);
+
+  // Reserve 4 rows: 2 for header, 2 for blank line + status bar
+  int term_rows = getTerminalRows();
+  int visible_rows = term_rows > 6 ? term_rows - 4 : 5;
+
+  int max_scroll = total > visible_rows ? total - visible_rows : 0;
+  if (*scroll_offset > max_scroll) *scroll_offset = max_scroll;
+  if (*scroll_offset < 0) *scroll_offset = 0;
+
+  int start = *scroll_offset;
+  int end = start + visible_rows;
+  if (end > total) end = total;
+
+  char frame[65536];
+  int offset = 0;
+
+  // \033[H moves cursor to (1,1) WITHOUT clearing the screen first
+  // \033[K clears leftover characters to the right of each line
+  // \033[1;36m 1 -> bold, 36 -> cyan
+  // \033[0m resets color
+  offset += snprintf(frame + offset, sizeof(frame) - offset,
+    "\033[H"
+    "\033[1;36m%-8s %-32s %12s\033[0m\033[K\n"
+    "------------------------------------------------------\033[K\n",
+    "PID", "PROCESS NAME", "MEMORY (MB)");
+
+    for (int i = start; i < end; i++) {
+      if (procList[i].accessible) {
+        offset += snprintf(frame + offset, sizeof(frame) - offset,
+        "%-8lu %-32.32s %9.2f MB\033[K\n",
+        procList[i].pid, procList[i].name, procList[i].memKB / 1024.0);
+      } else {
+          offset += snprintf(frame + offset, sizeof(frame) - offset,
+          "\033[90m%-8lu %-32.32s %12s\033[0m\033[K\n", 
+          procList[i].pid, procList[i].name, "N/A");
+      }
+    }
+
+    // \033[J at the VERY END wipes anything below the last row
+    offset += snprintf(frame + offset, sizeof(frame) - offset,
+        "\033[K\n\033[33mRows %d-%d of %d | [Up/Down] Scroll  [PgUp/PgDn] Page  [q] Quit\033[0m\033[K\033[J",
+        total > 0 ? start + 1 : 0, end, total);
+
+    fwrite(frame, 1, offset, stdout);
+    fflush(stdout);
+}
+
+int shell_top (char **args)
+{
+  if (args[1] != NULL){
+    fprintf(stderr, "[options] to be implemented (maybe)\n");
+    return 1;
+  }
+
+  // Enter alt buffer & hide cursor
+  printf("\033[?1049h\033[?25l"); 
+  
+  int running = 1;
+  int scroll_offset = 0;
+
+  while (running){
+    print_processes(&scroll_offset);
+
+    for (size_t i = 0; i < 20; i++){
+      if (_kbhit()){
+        int ch = _getch();
+        if (ch == 'q' || ch == 'Q'){
+          running = 0;
+          break;
+        } else if (ch == 224 || ch == 0) { // Extended key prefix (Arrows, PgUp/PgDn)){
+          int ext = _getch();
+          int page = getTerminalRows() - 4;
+          if (ext == 72){
+            scroll_offset--; // Up Arrow
+          } else if (ext == 80){
+              scroll_offset++; // Down Arrow
+          } else if (ext == 72){
+              scroll_offset -= page; // Page Up
+          } else if (ext == 81){
+              scroll_offset += page; // Page Down
+          }
+          break;
+        } else if (ch == 'k' || ch == 'K'){
+            scroll_offset--;
+            break;
+        } else if (ch == 'j' || ch == 'J'){
+            scroll_offset++;
+            break;
+        }
+      }
+      Sleep(50);
+    }
+  }
+
+  // Restore original shell screen & cursor
+  printf("\033[?25h\033[?1049l");
+  fflush(stdout);
+  
   return 1;
 }
 
