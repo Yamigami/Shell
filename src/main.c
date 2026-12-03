@@ -28,7 +28,7 @@ void shell_loop(void)
   } while (status);
 }
 
-int main(int argc, char **argv)
+int main()
 {
   // Load config files, if any.
   initConsole();

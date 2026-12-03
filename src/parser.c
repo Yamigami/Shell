@@ -1,3 +1,5 @@
+#include "utils.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +15,7 @@ char *shell_read_line(void)
   char *line_buf = NULL;
   size_t line_size = 0;
   ssize_t line_len; 
-  line_len = getline(&line_buf, &line_size, stdin);
+  line_len = portable_getline(&line_buf, &line_size, stdin);
   if (line_len == -1) {
     if (feof(stdin)) {
       exit(EXIT_SUCCESS);  // EOF found, exit normally

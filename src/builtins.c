@@ -1,16 +1,17 @@
+#define _WIN32_WINNT 0x0501
 #include "builtins.h"
 #include "console.h"
+#include "utils.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
-#include <stdbool.h>
 #include <ctype.h>
 #include <stddef.h>
 #include <psapi.h>
 #include <tlhelp32.h>
 #include <conio.h>
-
 
 // Shell Commands for Managing Files & Directories
 static int shell_cd(char **args);
@@ -361,7 +362,7 @@ int shell_sort(char **args)
     size_t len = 0;
     ssize_t nread;
 
-    while ((nread = getline(&line, &len, file)) != -1) {
+    while ((nread = portable_getline(&line, &len, file)) != -1) {
       if (count >= capacity) {
         size_t new_capacity = (capacity == 0) ? 10 : capacity * 2;
         char **tmp = realloc(lines, new_capacity * sizeof(char*));
@@ -576,8 +577,15 @@ typedef struct {
   DWORD pid;
   char name[MAX_PATH];
   SIZE_T memKB;
+  double cpuPercent;
   int accessible;
 } ProcInfo;
+
+typedef struct {
+  DWORD pid;
+  ULONGLONG createTime;
+  ULONGLONG totalProcTime;
+} CPUSample;
 
 static int cmp_mem_desc(const void *a, const void *b)
 {
@@ -605,46 +613,87 @@ static int getTerminalRows(void)
   return 25;
 }
 
-static void print_processes(int *scroll_offset)
+// Helper to convert FILETIME to a 64-bit integer (100-nanosecond intervals)
+static ULONGLONG filetime_to_ull(const FILETIME *ft) {
+  return (((ULONGLONG)ft->dwHighDateTime) << 32) | ft->dwLowDateTime;
+}
+
+static void print_processes(int *scroll_offset, int refresh_data)
 {
-  ProcInfo procList[1024];
-  int total = 0;
+  static CPUSample prevSamples[1024];
+  static int prevCount = 0;
+  static ULONGLONG prevSysTime = 0;
 
-  HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if (hSnap == INVALID_HANDLE_VALUE){
-    return;
-  }
+  FILETIME ftIdle, ftKernel, ftUser;
+  GetSystemTimes(&ftIdle, &ftKernel, &ftUser);
+  // Note: In Windows, KernelTime already includes IdleTime
+  ULONGLONG currSysTime = filetime_to_ull(&ftKernel) + filetime_to_ull(&ftUser);
+  ULONGLONG sysDelta = (prevSysTime > 0 && currSysTime > prevSysTime) ? (currSysTime - prevSysTime) : 0;
 
-  PROCESSENTRY32 pe;
-  pe.dwSize = sizeof(PROCESSENTRY32);
+  CPUSample currSamples[1024];
+  int currCount = 0;
 
-  if (Process32First(hSnap, &pe)){
-    do{
-      if (total >= 1024){
-        break;
-      }
-      procList[total].pid = pe.th32ProcessID;
-      strncpy(procList[total].name, pe.szExeFile, MAX_PATH-1);
-      procList[total].name[MAX_PATH-1] = '\0';
-      procList[total].memKB = 0;
-      procList[total].accessible = 0;
+  static ProcInfo procList[1024];
+  static int total = 0;
+  if (refresh_data){  
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (hSnap == INVALID_HANDLE_VALUE){
+      return;
+    }
 
-      HANDLE hProc  = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
-      if (hProc){
-        PROCESS_MEMORY_COUNTERS pmc = {0};
-        pmc.cb = sizeof(pmc);
-        if (GetProcessMemoryInfo(hProc, &pmc, sizeof(pmc))){
-          procList[total].memKB = pmc.WorkingSetSize / 1024;
-          procList[total].accessible = 1;
+    PROCESSENTRY32 pe;
+    pe.dwSize = sizeof(PROCESSENTRY32);
+
+    if (Process32First(hSnap, &pe)){
+      do{
+        if (total >= 1024){
+          break;
         }
-        CloseHandle(hProc);
-      } 
-      total++;
-    } while (Process32Next(hSnap, &pe));
-  }
-  CloseHandle(hSnap);
+        procList[total].pid = pe.th32ProcessID;
+        strncpy(procList[total].name, pe.szExeFile, MAX_PATH-1);
+        procList[total].name[MAX_PATH-1] = '\0';
+        procList[total].memKB = 0;
+        procList[total].cpuPercent = 0;
+        procList[total].accessible = 0;
 
-  qsort(procList, total, sizeof(ProcInfo),cmp_mem_desc);
+        HANDLE hProc  = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        if (hProc){
+          PROCESS_MEMORY_COUNTERS pmc = {0};
+          pmc.cb = sizeof(pmc);
+          if (GetProcessMemoryInfo(hProc, &pmc, sizeof(pmc))){
+            procList[total].memKB = pmc.WorkingSetSize / 1024;
+            procList[total].accessible = 1;
+
+            FILETIME ftCreate, ftExit, ftProcKernel, ftProcUser;
+            procList[total].cpuPercent = 0.0;
+
+            if (GetProcessTimes(hProc, &ftCreate, &ftExit, &ftProcKernel, &ftProcUser)){
+              ULONGLONG cTime = filetime_to_ull(&ftCreate);
+              ULONGLONG pTime = filetime_to_ull(&ftProcKernel) + filetime_to_ull(&ftProcUser);
+
+              if(sysDelta > 0){
+                for (int j = 0; j < prevCount; j++){
+                  if (prevSamples[j].pid == pe.th32ProcessID && prevSamples[j].createTime == cTime){
+                    ULONGLONG procDelta = (pTime > prevSamples[j].totalProcTime) ? (pTime - prevSamples[j].totalProcTime) : 0;
+                    procList[total].cpuPercent = (100.0 * procDelta) / sysDelta;
+                    break;
+                  }
+                }
+              }
+              if (currCount < 1024) {
+                currSamples[currCount++] = (CPUSample){ pe.th32ProcessID, cTime, pTime };
+              }
+            }
+          }
+          CloseHandle(hProc);
+        } 
+        total++;
+      } while (Process32Next(hSnap, &pe));
+    }
+    CloseHandle(hSnap);
+
+    qsort(procList, total, sizeof(ProcInfo),cmp_mem_desc);
+  }
 
   // Reserve 4 rows: 2 for header, 2 for blank line + status bar
   int term_rows = getTerminalRows();
@@ -667,19 +716,19 @@ static void print_processes(int *scroll_offset)
   // \033[0m resets color
   offset += snprintf(frame + offset, sizeof(frame) - offset,
     "\033[H"
-    "\033[1;36m%-8s %-32s %12s\033[0m\033[K\n"
+    "\033[1;36m%-8s %-32s %-12s %8s\033[0m\033[K\n"
     "------------------------------------------------------\033[K\n",
-    "PID", "PROCESS NAME", "MEMORY (MB)");
+    "PID", "PROCESS NAME", "MEMORY (MB)", "CPU (%)");
 
     for (int i = start; i < end; i++) {
       if (procList[i].accessible) {
         offset += snprintf(frame + offset, sizeof(frame) - offset,
-        "%-8lu %-32.32s %9.2f MB\033[K\n",
-        procList[i].pid, procList[i].name, procList[i].memKB / 1024.0);
-      } else {
+        "%-8lu %-32.32s %9.2f MB %6.1f%%\033[K\n",
+        procList[i].pid, procList[i].name, procList[i].memKB / 1024.0, procList[i].cpuPercent);
+      } else { //Not accessable process/privileged process
           offset += snprintf(frame + offset, sizeof(frame) - offset,
-          "\033[90m%-8lu %-32.32s %12s\033[0m\033[K\n", 
-          procList[i].pid, procList[i].name, "N/A");
+          "\033[90m%-8lu %-32.32s %12s %7s\033[0m\033[K\n", 
+          procList[i].pid, procList[i].name, "N/A", "N/A");
       }
     }
 
@@ -687,6 +736,12 @@ static void print_processes(int *scroll_offset)
     offset += snprintf(frame + offset, sizeof(frame) - offset,
         "\033[K\n\033[33mRows %d-%d of %d | [Up/Down] Scroll  [PgUp/PgDn] Page  [q] Quit\033[0m\033[K\033[J",
         total > 0 ? start + 1 : 0, end, total);
+
+    if (refresh_data){
+      memcpy(prevSamples, currSamples, currCount*sizeof(CPUSample)); 
+      prevCount = currCount;
+      prevSysTime = currSysTime;
+    }
 
     fwrite(frame, 1, offset, stdout);
     fflush(stdout);
@@ -704,9 +759,11 @@ int shell_top (char **args)
   
   int running = 1;
   int scroll_offset = 0;
+  int refresh_data = 1;
 
   while (running){
-    print_processes(&scroll_offset);
+    print_processes(&scroll_offset, refresh_data);
+    refresh_data = 1;
 
     for (size_t i = 0; i < 20; i++){
       if (_kbhit()){
@@ -721,17 +778,20 @@ int shell_top (char **args)
             scroll_offset--; // Up Arrow
           } else if (ext == 80){
               scroll_offset++; // Down Arrow
-          } else if (ext == 72){
+          } else if (ext == 73){
               scroll_offset -= page; // Page Up
           } else if (ext == 81){
               scroll_offset += page; // Page Down
           }
+          refresh_data = 0;
           break;
         } else if (ch == 'k' || ch == 'K'){
             scroll_offset--;
+            refresh_data = 0;
             break;
         } else if (ch == 'j' || ch == 'J'){
             scroll_offset++;
+            refresh_data = 0;
             break;
         }
       }
