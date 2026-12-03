@@ -1,4 +1,6 @@
 #define _WIN32_WINNT 0x0501
+
+#define TOP_MAX_PROCS 1024
 #include "builtins.h"
 #include "console.h"
 #include "utils.h"
@@ -587,6 +589,23 @@ typedef struct {
   ULONGLONG totalProcTime;
 } CPUSample;
 
+typedef enum {
+  SORT_BY_MEM,
+  SORT_BY_CPU
+} TopSortMode;
+
+typedef struct {
+  ProcInfo list[TOP_MAX_PROCS];
+  int count;
+
+  CPUSample prev_samples[TOP_MAX_PROCS];
+  int prev_count;
+  ULONGLONG prev_sys_time;
+
+  int scroll_offset;
+  TopSortMode sort_mode;
+} TopState;
+
 static int cmp_mem_desc(const void *a, const void *b)
 {
   const ProcInfo *pa = (const ProcInfo*)a;
@@ -604,6 +623,19 @@ static int cmp_mem_desc(const void *a, const void *b)
   return 0;
 }
 
+static int cmp_cpu_desc(const void *a, const void *b)
+{
+  const ProcInfo *pa = (const ProcInfo *)a;
+  const ProcInfo *pb = (const ProcInfo *)b;
+
+  if (pa->accessible != pb->accessible) {
+    return pb->accessible - pa->accessible;
+  }
+  if (pb->cpuPercent > pa->cpuPercent) return 1;
+  if (pb->cpuPercent < pa->cpuPercent) return -1;
+  return cmp_mem_desc(a, b); // Tie-breaker by memory
+}
+
 static int getTerminalRows(void)
 {
   CONSOLE_SCREEN_BUFFER_INFO csbi;
@@ -614,101 +646,114 @@ static int getTerminalRows(void)
 }
 
 // Helper to convert FILETIME to a 64-bit integer (100-nanosecond intervals)
-static ULONGLONG filetime_to_ull(const FILETIME *ft) {
+static ULONGLONG filetime_to_ull(const FILETIME *ft) 
+{
   return (((ULONGLONG)ft->dwHighDateTime) << 32) | ft->dwLowDateTime;
 }
 
-static void print_processes(int *scroll_offset, int refresh_data)
+static void sort_processes(TopState *state)
 {
-  static CPUSample prevSamples[1024];
-  static int prevCount = 0;
-  static ULONGLONG prevSysTime = 0;
+  if (state->sort_mode == SORT_BY_CPU) {
+    qsort(state->list, state->count, sizeof(ProcInfo), cmp_cpu_desc);
+  } else {
+    qsort(state->list, state->count, sizeof(ProcInfo), cmp_mem_desc);
+  }
+}
 
+static void collect_processes(TopState *state)
+{
   FILETIME ftIdle, ftKernel, ftUser;
   GetSystemTimes(&ftIdle, &ftKernel, &ftUser);
-  // Note: In Windows, KernelTime already includes IdleTime
   ULONGLONG currSysTime = filetime_to_ull(&ftKernel) + filetime_to_ull(&ftUser);
-  ULONGLONG sysDelta = (prevSysTime > 0 && currSysTime > prevSysTime) ? (currSysTime - prevSysTime) : 0;
+  ULONGLONG sysDelta = (state->prev_sys_time > 0 && currSysTime > state->prev_sys_time)
+                       ? (currSysTime - state->prev_sys_time) : 0;
 
-  CPUSample currSamples[1024];
+  CPUSample currSamples[TOP_MAX_PROCS];
   int currCount = 0;
+  state->count = 0;
 
-  static ProcInfo procList[1024];
-  static int total = 0;
-  if (refresh_data){  
-    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (hSnap == INVALID_HANDLE_VALUE){
-      return;
-    }
-
-    PROCESSENTRY32 pe;
-    pe.dwSize = sizeof(PROCESSENTRY32);
-
-    if (Process32First(hSnap, &pe)){
-      do{
-        if (total >= 1024){
-          break;
-        }
-        procList[total].pid = pe.th32ProcessID;
-        strncpy(procList[total].name, pe.szExeFile, MAX_PATH-1);
-        procList[total].name[MAX_PATH-1] = '\0';
-        procList[total].memKB = 0;
-        procList[total].cpuPercent = 0;
-        procList[total].accessible = 0;
-
-        HANDLE hProc  = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
-        if (hProc){
-          PROCESS_MEMORY_COUNTERS pmc = {0};
-          pmc.cb = sizeof(pmc);
-          if (GetProcessMemoryInfo(hProc, &pmc, sizeof(pmc))){
-            procList[total].memKB = pmc.WorkingSetSize / 1024;
-            procList[total].accessible = 1;
-
-            FILETIME ftCreate, ftExit, ftProcKernel, ftProcUser;
-            procList[total].cpuPercent = 0.0;
-
-            if (GetProcessTimes(hProc, &ftCreate, &ftExit, &ftProcKernel, &ftProcUser)){
-              ULONGLONG cTime = filetime_to_ull(&ftCreate);
-              ULONGLONG pTime = filetime_to_ull(&ftProcKernel) + filetime_to_ull(&ftProcUser);
-
-              if(sysDelta > 0){
-                for (int j = 0; j < prevCount; j++){
-                  if (prevSamples[j].pid == pe.th32ProcessID && prevSamples[j].createTime == cTime){
-                    ULONGLONG procDelta = (pTime > prevSamples[j].totalProcTime) ? (pTime - prevSamples[j].totalProcTime) : 0;
-                    procList[total].cpuPercent = (100.0 * procDelta) / sysDelta;
-                    break;
-                  }
-                }
-              }
-              if (currCount < 1024) {
-                currSamples[currCount++] = (CPUSample){ pe.th32ProcessID, cTime, pTime };
-              }
-            }
-          }
-          CloseHandle(hProc);
-        } 
-        total++;
-      } while (Process32Next(hSnap, &pe));
-    }
-    CloseHandle(hSnap);
-
-    qsort(procList, total, sizeof(ProcInfo),cmp_mem_desc);
+  HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (hSnap == INVALID_HANDLE_VALUE) {
+    return;
   }
 
-  // Reserve 4 rows: 2 for header, 2 for blank line + status bar
+  PROCESSENTRY32 pe;
+  pe.dwSize = sizeof(PROCESSENTRY32);
+
+  if (Process32First(hSnap, &pe)) {
+    do {
+      if (state->count >= TOP_MAX_PROCS) break;
+
+      ProcInfo *p = &state->list[state->count];
+      p->pid = pe.th32ProcessID;
+      strncpy(p->name, pe.szExeFile, MAX_PATH - 1);
+      p->name[MAX_PATH - 1] = '\0';
+      p->memKB = 0;
+      p->cpuPercent = 0.0;
+      p->accessible = 0;
+
+      HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+      if (hProc) {
+        PROCESS_MEMORY_COUNTERS pmc = {0};
+        pmc.cb = sizeof(pmc);
+        if (GetProcessMemoryInfo(hProc, &pmc, sizeof(pmc))) {
+          p->memKB = pmc.WorkingSetSize / 1024;
+          p->accessible = 1;
+
+          FILETIME ftCreate, ftExit, ftProcKernel, ftProcUser;
+          if (GetProcessTimes(hProc, &ftCreate, &ftExit, &ftProcKernel, &ftProcUser)) {
+            ULONGLONG cTime = filetime_to_ull(&ftCreate);
+            ULONGLONG pTime = filetime_to_ull(&ftProcKernel) + filetime_to_ull(&ftProcUser);
+
+            if (sysDelta > 0) {
+              for (int j = 0; j < state->prev_count; j++) {
+                if (state->prev_samples[j].pid == pe.th32ProcessID &&
+                    state->prev_samples[j].createTime == cTime) {
+                  ULONGLONG procDelta = (pTime > state->prev_samples[j].totalProcTime)
+                                        ? (pTime - state->prev_samples[j].totalProcTime) : 0;
+                  p->cpuPercent = (100.0 * procDelta) / sysDelta;
+                  break;
+                }
+              }
+            }
+
+            if (currCount < TOP_MAX_PROCS) {
+              currSamples[currCount++] = (CPUSample){ pe.th32ProcessID, cTime, pTime };
+            }
+          }
+        }
+        CloseHandle(hProc);
+      }
+      state->count++;
+    } while (Process32Next(hSnap, &pe));
+  }
+  CloseHandle(hSnap);
+
+  memcpy(state->prev_samples, currSamples, currCount * sizeof(CPUSample));
+  state->prev_count = currCount;
+  state->prev_sys_time = currSysTime;
+
+  sort_processes(state);
+}
+
+static void render_frame(TopState *state)
+{
   int term_rows = getTerminalRows();
   int visible_rows = term_rows > 6 ? term_rows - 4 : 5;
 
-  int max_scroll = total > visible_rows ? total - visible_rows : 0;
-  if (*scroll_offset > max_scroll) *scroll_offset = max_scroll;
-  if (*scroll_offset < 0) *scroll_offset = 0;
+  int max_scroll = state->count > visible_rows ? state->count - visible_rows : 0;
+  if (state->scroll_offset > max_scroll) state->scroll_offset = max_scroll;
+  if (state->scroll_offset < 0) state->scroll_offset = 0;
 
-  int start = *scroll_offset;
+  int start = state->scroll_offset;
   int end = start + visible_rows;
-  if (end > total) end = total;
+  if (end > state->count) end = state->count;
 
   char frame[65536];
   int offset = 0;
+
+  const char *mem_hdr = (state->sort_mode == SORT_BY_MEM) ? "MEMORY (MB)*" : "MEMORY (MB)";
+  const char *cpu_hdr = (state->sort_mode == SORT_BY_CPU) ? "CPU (%)*" : "CPU (%)";
 
   // \033[H moves cursor to (1,1) WITHOUT clearing the screen first
   // \033[K clears leftover characters to the right of each line
@@ -717,92 +762,105 @@ static void print_processes(int *scroll_offset, int refresh_data)
   offset += snprintf(frame + offset, sizeof(frame) - offset,
     "\033[H"
     "\033[1;36m%-8s %-32s %-12s %8s\033[0m\033[K\n"
-    "------------------------------------------------------\033[K\n",
-    "PID", "PROCESS NAME", "MEMORY (MB)", "CPU (%)");
+    "---------------------------------------------------------------\033[K\n",
+    "PID", "PROCESS NAME", mem_hdr, cpu_hdr);
 
-    for (int i = start; i < end; i++) {
-      if (procList[i].accessible) {
-        offset += snprintf(frame + offset, sizeof(frame) - offset,
-        "%-8lu %-32.32s %9.2f MB %6.1f%%\033[K\n",
-        procList[i].pid, procList[i].name, procList[i].memKB / 1024.0, procList[i].cpuPercent);
-      } else { //Not accessable process/privileged process
-          offset += snprintf(frame + offset, sizeof(frame) - offset,
-          "\033[90m%-8lu %-32.32s %12s %7s\033[0m\033[K\n", 
-          procList[i].pid, procList[i].name, "N/A", "N/A");
-      }
+  for (int i = start; i < end; i++) {
+    ProcInfo *p = &state->list[i];
+    if (p->accessible) {
+      offset += snprintf(frame + offset, sizeof(frame) - offset,
+        "%-8lu %-32.32s %9.2f MB %7.1f%%\033[K\n",
+        p->pid, p->name, p->memKB / 1024.0, p->cpuPercent);
+    } else { //unaccessible or privileged tasks
+      offset += snprintf(frame + offset, sizeof(frame) - offset,
+        "\033[90m%-8lu %-32.32s %12s %8s\033[0m\033[K\n",
+        p->pid, p->name, "N/A", "N/A");
     }
+  }
 
-    // \033[J at the VERY END wipes anything below the last row
-    offset += snprintf(frame + offset, sizeof(frame) - offset,
-        "\033[K\n\033[33mRows %d-%d of %d | [Up/Down] Scroll  [PgUp/PgDn] Page  [q] Quit\033[0m\033[K\033[J",
-        total > 0 ? start + 1 : 0, end, total);
+  offset += snprintf(frame + offset, sizeof(frame) - offset,
+    "\033[K\n\033[33mRows %d-%d of %d | [Up/Dn/j/k] Scroll  [PgUp/PgDn] Page  [c/m] Sort  [q] Quit\033[0m\033[K\033[J",
+    state->count > 0 ? start + 1 : 0, end, state->count);
 
-    if (refresh_data){
-      memcpy(prevSamples, currSamples, currCount*sizeof(CPUSample)); 
-      prevCount = currCount;
-      prevSysTime = currSysTime;
-    }
-
-    fwrite(frame, 1, offset, stdout);
-    fflush(stdout);
+  fwrite(frame, 1, offset, stdout);
+  fflush(stdout);
 }
 
-int shell_top (char **args)
+// Polls input for ~1 second; returns 1 if data should refresh, 0 if only re-render is needed
+static int handle_input(TopState *state, int *running)
 {
-  if (args[1] != NULL){
-    fprintf(stderr, "[options] to be implemented (maybe)\n");
+  for (int i = 0; i < 20; i++) {
+    if (_kbhit()) {
+      int ch = _getch();
+      if (ch == 'q' || ch == 'Q') {
+        *running = 0;
+        return 0;
+      } else if (ch == 224 || ch == 0) {
+        int ext = _getch();
+        int page = getTerminalRows() - 4;
+        if (ext == 72) state->scroll_offset--;            // Up Arrow
+        else if (ext == 80) state->scroll_offset++;       // Down Arrow
+        else if (ext == 73) state->scroll_offset -= page; // Page Up
+        else if (ext == 81) state->scroll_offset += page; // Page Down
+        return 0; // Re-render immediately without overwriting CPU samples
+      } else if (ch == 'k' || ch == 'K') {
+        state->scroll_offset--;
+        return 0;
+      } else if (ch == 'j' || ch == 'J') {
+        state->scroll_offset++;
+        return 0;
+      } else if (ch == 'c' || ch == 'C') {
+        state->sort_mode = SORT_BY_CPU;
+        sort_processes(state);
+        return 0;
+      } else if (ch == 'm' || ch == 'M') {
+        state->sort_mode = SORT_BY_MEM;
+        sort_processes(state);
+        return 0;
+      }
+    }
+    Sleep(50);
+  }
+  return 1; // Timeout elapsed -> refresh process data
+}
+
+static int shell_top(char **args)
+{
+  if (args[1] != NULL) {
+    fprintf(stderr, "top: options not implemented\n");
     return 1;
   }
 
-  // Enter alt buffer & hide cursor
-  printf("\033[?1049h\033[?25l"); 
-  
-  int running = 1;
-  int scroll_offset = 0;
-  int refresh_data = 1;
-
-  while (running){
-    print_processes(&scroll_offset, refresh_data);
-    refresh_data = 1;
-
-    for (size_t i = 0; i < 20; i++){
-      if (_kbhit()){
-        int ch = _getch();
-        if (ch == 'q' || ch == 'Q'){
-          running = 0;
-          break;
-        } else if (ch == 224 || ch == 0) { // Extended key prefix (Arrows, PgUp/PgDn)){
-          int ext = _getch();
-          int page = getTerminalRows() - 4;
-          if (ext == 72){
-            scroll_offset--; // Up Arrow
-          } else if (ext == 80){
-              scroll_offset++; // Down Arrow
-          } else if (ext == 73){
-              scroll_offset -= page; // Page Up
-          } else if (ext == 81){
-              scroll_offset += page; // Page Down
-          }
-          refresh_data = 0;
-          break;
-        } else if (ch == 'k' || ch == 'K'){
-            scroll_offset--;
-            refresh_data = 0;
-            break;
-        } else if (ch == 'j' || ch == 'J'){
-            scroll_offset++;
-            refresh_data = 0;
-            break;
-        }
-      }
-      Sleep(50);
-    }
+  TopState *state = calloc(1, sizeof(TopState));
+  if (!state) {
+    fprintf(stderr, "top: memory allocation failed\n");
+    return 1;
   }
 
-  // Restore original shell screen & cursor
-  printf("\033[?25h\033[?1049l");
+  // Enable ANSI escape codes in case running inside standard Windows Console (conhost)
+  HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+  DWORD dwMode = 0;
+  if (GetConsoleMode(hOut, &dwMode)) {
+    SetConsoleMode(hOut, dwMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+  }
+
+  printf("\033[?1049h\033[?25l"); // Enter alt buffer & hide cursor
+
+  int running = 1;
+  int need_refresh = 1;
+
+  while (running) {
+    if (need_refresh) {
+      collect_processes(state);
+    }
+    render_frame(state);
+    need_refresh = handle_input(state, &running);
+  }
+
+  printf("\033[?25h\033[?1049l"); // Restore screen & cursor
   fflush(stdout);
-  
+  free(state);
+
   return 1;
 }
 
