@@ -507,14 +507,13 @@ static int shell_tail (char **args)
 
     long startIndex = (long)bytesRead - 1;
 
-    // if text does not end with \n -> just adding 1 to nlines_display fails
     if (firstChunk && bytesRead > 0 && buffer[startIndex] == '\n'){
       startIndex--;
     }
 
     firstChunk = false;
 
-    for (long i = (long)bytesRead; i >= 0; i--){
+    for (long i = startIndex; i >= 0; i--){
       if (buffer[i] == '\n'){
         lines++;
         if (lines == nlines_display){
