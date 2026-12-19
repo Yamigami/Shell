@@ -66,7 +66,7 @@ int shell_launch(char **args)
   // CreateProcessW modifies the command line string, so it must be a mutable buffer (WCHAR[])
   // Build the command line string from args
 
-  // 1. Join args[] into a single string
+  // Join args[] into a single string
   char narrowCmd[4096] = {0};
   size_t offset = 0;
 
@@ -91,7 +91,7 @@ int shell_launch(char **args)
     offset += written;
   }
 
-  // 2. Convert the narrow string to WCHAR for CreateProcessW
+  // Convert the narrow string to WCHAR for CreateProcessW
   WCHAR cmdLine[4096];
   if (MultiByteToWideChar(CP_UTF8, 0, narrowCmd, -1, cmdLine, 4096) == 0) {
     fprintf(stderr, "shell: failed to convert command line (%lu)\n", GetLastError());

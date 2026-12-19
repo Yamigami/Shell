@@ -209,16 +209,35 @@ static int shell_touch(char **args)
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"touch\"\n");
     return 1;
-  } else {
-    HANDLE hFile = CreateFileA(args[1], GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+  }
+
+  HANDLE hFile = CreateFileA(args[1], 
+                             FILE_WRITE_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL, 
+                             OPEN_ALWAYS, 
+                             FILE_ATTRIBUTE_NORMAL, 
+                             NULL);
+
     if (hFile == INVALID_HANDLE_VALUE) {
       fprintf(stderr, "shell: CreateFile failed (%lu)\n", GetLastError());
-    } else {
-      CloseHandle(hFile);
+      return 1;
+    } 
+
+    FILETIME ft;
+    SYSTEMTIME st;
+    GetSystemTime(&st);
+    SystemTimeToFileTime(&st, &ft);
+
+    if (!SetFileTime(hFile, NULL, &ft, &ft)) {
+      fprintf(stderr, "shell: SetFileTime failed (%lu)\n", GetLastError());
     }
-  }
-  return 1;
+
+  CloseHandle(hFile);
+
+    return 1;
 }
+
 
 static int shell_cp(char **args)
 {
