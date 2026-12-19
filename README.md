@@ -1,39 +1,47 @@
 # Shell
 
-A little shell project for reviewing the basics and adapt it to a Windows platform
+A lightweight C shell project built to review systems programming basics and adapt a classic Unix-style shell to Windows.
 
 ## Base
 
-The base of this code was based on https://brennan.io/2015/01/16/write-a-shell-in-c/
+Originally inspired by Stephen Brennan's tutorial: [Write a Shell in C](https://brennan.io/2015/01/16/write-a-shell-in-c/).
 
-## Builtins
+## Project Structure
+```
+Shell
+├── include/
+│   ├── builtins.h
+│   ├── console.h
+│   ├── executor.h
+│   ├── parser.h
+│   └── utils.h
+├── src/
+│   ├── builtins.c
+│   ├── console.c
+│   ├── executor.c
+│   ├── main.c
+│   ├── parser.c
+│   └── utils.c
+└── Makefile
+```
 
-### cd
-### help
-### exit
-### ls
-### mkdir
-### rmdir
-### clear
-### touch
-### cp
-### mv
-### rm
-### cat
-### grep
+## Builtin Commands
 
-## Changes
+| Command | Description | Status
+| :--- | :--- | :-- 
+| `cd` | Change the current working directory | No flags |
+| `ls` | List directory contents | No flags |
+| `mkdir` / `rmdir` | Create or remove an empty directory | No flags |
+| `touch` | Create an empty file or update its timestamp | No flags |
+| `cp` / `mv` / `rm` | Copy, move/rename, or remove files | No flags |
+| `cat` | Print file contents to standard output | No flags |
+| `head` / `tail` | Output the first or last lines of a file | No flags |
+| `grep` | Search for matching lines in text or files | No flags |
+| `sort` | Sort lines of text files | No flags |
+| `wc` | Print line, word, and byte counts | Different behavior regarding '\n' |
+| `top` | Display running processes and resource usage | Missing columns and some data |
+| `clear` | Clear the console screen | No flags |
+| `help` / `exit` | Show usage info or exit the shell | Help not helpful yet |
 
-### ls
-
-Added the ls command, customized with colors to resemble linux.
-Blue - folder
-Green - file
-
-### shell_split_line
-
-Changed to handle quotes since Windows folders may have spaces.
-
-## License
-
-[UNLICENSE](https://choosealicense.com/licenses/unlicense/)
+## Licence
+This project is dedicated to the public domain under [The Unlicense](LICENSE.md).
