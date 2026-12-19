@@ -14,6 +14,8 @@
 #include <psapi.h>
 #include <tlhelp32.h>
 #include <conio.h>
+#include <stdbool.h>
+#include <basetsd.h>
 
 // Shell Commands for Managing Files & Directories
 static int shell_cd(char **args);
@@ -96,7 +98,7 @@ int shell_run_builtin(char **args) {
 
 /*Shell commands - Start*/
 /*----------------------------------------------------------------------------------------------*/
-int shell_cd(char **args)
+static int shell_cd(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"cd\"\n");
@@ -108,7 +110,7 @@ int shell_cd(char **args)
   return 1;
 }
 
-int shell_help(char **args)
+static int shell_help(char **args)
 {
   (void)args; // Suppress unused parameter warning
   int i;
@@ -124,13 +126,13 @@ int shell_help(char **args)
   return 1;
 }
 
-int shell_exit(char **args)
+static int shell_exit(char **args)
 {
   (void)args; // Suppress unused parameter warning
   return 0;
 }
 
-int shell_ls(char **args)
+static int shell_ls(char **args)
 {
   char searchPath[MAX_PATH];
   if (args[1] != NULL) {
@@ -168,7 +170,7 @@ int shell_ls(char **args)
   return 1;
 }
 
-int shell_mkdir(char **args)
+static int shell_mkdir(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"mkdir\"\n");
@@ -181,7 +183,7 @@ int shell_mkdir(char **args)
   return 1;
 }
 
-int shell_rmdir(char **args)
+static int shell_rmdir(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"rmdir\"\n");
@@ -194,7 +196,7 @@ int shell_rmdir(char **args)
   return 1;
 }
 
-int shell_clear(char **args)
+static int shell_clear(char **args)
 {
   (void)args; // Suppress unused parameter warning
   printf("\033[2J\033[H"); // ANSI escape codes to clear screen and move cursor to home position
@@ -202,7 +204,7 @@ int shell_clear(char **args)
   return 1;
 }
 
-int shell_touch(char **args)
+static int shell_touch(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"touch\"\n");
@@ -218,7 +220,7 @@ int shell_touch(char **args)
   return 1;
 }
 
-int shell_cp(char **args)
+static int shell_cp(char **args)
 {
   if (args[1] == NULL || args[2] == NULL) {
     fprintf(stderr, "shell: expected arguments to \"cp\"\n");
@@ -231,7 +233,7 @@ int shell_cp(char **args)
   return 1;
 }
 
-int shell_mv(char **args)
+static int shell_mv(char **args)
 {
   if (args[1] == NULL || args[2] == NULL) {
     fprintf(stderr, "shell: expected arguments to \"mv\"\n");
@@ -260,7 +262,7 @@ int shell_mv(char **args)
   return 1;
 }
 
-int shell_rm(char **args)
+static int shell_rm(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"rm\"\n");
@@ -273,7 +275,7 @@ int shell_rm(char **args)
   return 1;
 }
 
-int shell_cat(char **args)
+static int shell_cat(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"cat\"\n");
@@ -297,7 +299,7 @@ int shell_cat(char **args)
   return 1;
 }
 
-int shell_grep(char **args)
+static int shell_grep(char **args)
 {
   if (args[1] == NULL || args[2] == NULL) {
     fprintf(stderr, "shell: expected 2 arguments to \"grep\"\n");
@@ -344,7 +346,7 @@ static void free_lines(char **lines, size_t count) {
   free(lines);
 }
 
-int shell_sort(char **args)
+static int shell_sort(char **args)
 {
   if (args[1] == NULL) {
     fprintf(stderr, "shell: expected argument to \"sort\"\n");
@@ -362,7 +364,7 @@ int shell_sort(char **args)
 
     char *line = NULL;
     size_t len = 0;
-    ssize_t nread;
+    SSIZE_T nread;
 
     while ((nread = portable_getline(&line, &len, file)) != -1) {
       if (count >= capacity) {
@@ -409,7 +411,7 @@ int shell_sort(char **args)
   return 1;
 }
 
-int shell_head (char **args)
+static int shell_head (char **args)
 {
   if (args[1] == NULL){
     fprintf(stderr, "shell: expected argument to head \"head\"\n");
@@ -450,7 +452,7 @@ int shell_head (char **args)
   return 1;
 }
 
-int shell_tail (char **args)
+static int shell_tail (char **args)
 {
   if (args[1] == NULL){
     fprintf(stderr, "shell: expected argument to \"tail\"\n");
@@ -520,7 +522,7 @@ int shell_tail (char **args)
 /* Note: Works differently from wc 
  * as defined by POSIX, a line needs '\n'
 */
-int shell_wc (char **args)
+static int shell_wc (char **args)
 {
   if (args[1] == NULL){
     fprintf(stderr, "shell: expected argument to \"wc\"\n");
