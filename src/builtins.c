@@ -570,9 +570,7 @@ static int shell_wc (char **args)
   }
 
   fclose(file);
-  // does not work on my windows environment
-  // printf("%zu %zu %zu %s\n", nlines, nwords, nbytes, args[1]);
-  printf("%lu %lu %lu %s\n", (unsigned long)nlines, (unsigned long)nwords, (unsigned long)nbytes, args[1]);
+  printf("%zu %zu %zu %s\n", nlines, nwords, nbytes, args[1]);
 
   return 1;
 }
