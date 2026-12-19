@@ -104,7 +104,7 @@ static int shell_cd(char **args)
     fprintf(stderr, "shell: expected argument to \"cd\"\n");
   } else {
     if (!SetCurrentDirectoryA(args[1])) {
-      perror("shell");
+      fprintf(stderr, "Destination folder not found!\n");
     }
   }
   return 1;

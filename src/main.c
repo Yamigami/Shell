@@ -24,7 +24,7 @@ void shell_loop(void)
     status = shell_execute(args);
 
     free(line);
-    free(args);
+    shell_free_tokens(args);
   } while (status);
 }
 
