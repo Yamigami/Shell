@@ -1,8 +1,10 @@
 #include "utils.h"
 #include <stdlib.h>
 #include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
 
-ssize_t portable_getline(char **lineptr, size_t *n, FILE *stream) {
+ptrdiff_t portable_getline(char **lineptr, size_t *n, FILE *stream) {
     if (!lineptr || !n || !stream) {
         errno = EINVAL;
         return -1;
@@ -11,10 +13,12 @@ ssize_t portable_getline(char **lineptr, size_t *n, FILE *stream) {
     int c = fgetc(stream);
     if (c == EOF) return -1;
 
-    if (*lineptr == NULL) {
-        *n = 128;
-        *lineptr = malloc(*n);
-        if (!*lineptr) return -1;
+    if (*lineptr == NULL || *n == 0) {
+        size_t init_size = (*n > 0) ? *n : 128;
+        char *new_ptr = realloc(*lineptr, init_size);
+        if (!new_ptr) return -1;
+        *lineptr = new_ptr;
+        *n = init_size;
     }
 
     size_t pos = 0;
@@ -31,7 +35,7 @@ ssize_t portable_getline(char **lineptr, size_t *n, FILE *stream) {
             *lineptr = new_ptr;
         }
 
-        if (pos >= (size_t)SSIZE_MAX) {
+        if (pos >= (size_t)PTRDIFF_MAX) {
             errno = EOVERFLOW;
             return -1;
         }
@@ -42,5 +46,5 @@ ssize_t portable_getline(char **lineptr, size_t *n, FILE *stream) {
     }
 
     (*lineptr)[pos] = '\0';
-    return (ssize_t)pos;
+    return (ptrdiff_t)pos;
 }

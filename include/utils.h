@@ -3,6 +3,6 @@
 
 #include <stdio.h>
 
-ssize_t portable_getline(char **lineptr, size_t *n, FILE *stream);
+ptrdiff_t portable_getline(char **lineptr, size_t *n, FILE *stream);
 
 #endif

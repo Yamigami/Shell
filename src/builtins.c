@@ -580,7 +580,7 @@ static int shell_wc (char **args)
 typedef struct {
   DWORD pid;
   char name[MAX_PATH];
-  SIZE_T memKB;
+  size_t memKB;
   double cpuPercent;
   int accessible;
 } ProcInfo;
@@ -608,6 +608,8 @@ typedef struct {
   TopSortMode sort_mode;
 } TopState;
 
+/* Helper functions for top - begin*/
+/*----------------------------------------------------------------------------------------------*/
 static int cmp_mem_desc(const void *a, const void *b)
 {
   const ProcInfo *pa = (const ProcInfo*)a;
@@ -825,6 +827,9 @@ static int handle_input(TopState *state, int *running)
   }
   return 1; // Timeout elapsed -> refresh process data
 }
+
+/*----------------------------------------------------------------------------------------------*/
+/* Helper functions for top - end*/
 
 static int shell_top(char **args)
 {

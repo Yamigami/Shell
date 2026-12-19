@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <basetsd.h>
 
 #define SHELL_TOK_BUFSIZE 64
 #define SHELL_ARG_BUFSIZE 128
@@ -14,7 +15,7 @@ char *shell_read_line(void)
 {
   char *line_buf = NULL;
   size_t line_size = 0;
-  ssize_t line_len; 
+  SSIZE_T line_len; 
   line_len = portable_getline(&line_buf, &line_size, stdin);
   if (line_len == -1) {
     if (feof(stdin)) {
