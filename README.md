@@ -44,4 +44,4 @@ Shell
 | `help` / `exit` | Show usage info or exit the shell | Help not helpful yet |
 
 ## Licence
-This project is dedicated to the public domain under [The Unlicense](LICENSE.md).
+This project is dedicated to the public domain under [The Unlicense](LICENSE).
